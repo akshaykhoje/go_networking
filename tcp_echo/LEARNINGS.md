@@ -8,7 +8,7 @@ A TCP Echo server is a simple network application that:
 
 Suppose you have two programs running:
 
-- **Server:** Listening on 127.0.0.1:8080
+- **Server:** Listening on 0.0.0.0:8080
 - **Client:** Listening on 127.0.0.1:8080
 
 ```
