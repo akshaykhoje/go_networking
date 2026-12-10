@@ -13,7 +13,7 @@ func main() {
 	fmt.Print("Starting TCP Chat Room client...")
 	// connect to the TCP echo server
 
-	err := godotenv.Load("../.env")
+	err := godotenv.Load("../../.env")
 	if err != nil {
 		fmt.Println("Error loading .env file:", err)
 		os.Exit(1)
@@ -38,11 +38,17 @@ func main() {
 	fmt.Println("Server address:", conn.RemoteAddr().String())
 	fmt.Println("Type a message and press Enter to send it. Type 'exit' to quit.")
 
+	// read response from the server
+	serverReader := bufio.NewReader(conn)
+	response, err := serverReader.ReadString('\n')
+	if err != nil {
+		fmt.Println("Error reading from server:", err)
+		os.Exit(1)
+	}
+	fmt.Print(response)
+
 	// read user input from stdin terminal
 	stdinScanner := bufio.NewScanner(os.Stdin)
-
-	// read response from the server
-	// serverReader := bufio.NewReader(conn)
 
 	for stdinScanner.Scan() {
 		message := stdinScanner.Text()
