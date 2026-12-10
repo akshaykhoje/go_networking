@@ -12,7 +12,7 @@ func main() {
 	log.Println("Starting TCP Echo client...")
 
 	// connect to the TCP echo server
-	conn, err := net.Dial("tcp", "0.0.0.0:8080")
+	conn, err := net.Dial("tcp", "127.0.0.1:8080")
 	if err != nil {
 		log.Fatal("Failed to connect to server:", err)
 	}

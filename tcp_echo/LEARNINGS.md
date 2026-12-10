@@ -105,3 +105,45 @@ CLIENT
 > Important Detail: The TCP stack handles the three-way handshake. It isn't handled at the application layer, but at the Transport Layer.
 
 Applications can only interact with TCP through socket APIs.
+
+## Additionals
+
+- The `0.0.0.0` binds the server to every available IPv4 network interface. It is not an address clients should use as the destination.
+- This server can connect from docker containers, mobile or simply from the same machine as the server, just that they must be all on the same network.
+- A client on the same machine can use `127.0.0.1:8080`. Devices on the local network should use the server’s LAN IP and port, such as `192.168.1.10:8080`.
+
+#### Q.) Why is it giving the same IP address for both client and server i.e. `127.0.0.1`, but with different ports?
+
+Observation:
+
+```
+SERVER
+└─$ go run main.go
+Starting TCP Echo server...
+{"time":"2026-12-10T16:31:48.441285638+05:30","level":"INFO","msg":"Server is listening on port 8080"}
+{"time":"2026-12-10T16:31:56.143255289+05:30","level":"INFO","msg":"Client connected","client":"127.0.0.1:40064"}
+{"time":"2026-12-10T16:32:03.69826042+05:30","level":"INFO","msg":"Received message","client":"127.0.0.1:40064","payload":"hello","bytes":5}
+{"time":"2026-12-10T16:32:09.386805769+05:30","level":"INFO","msg":"Client disconnected","client":"127.0.0.1:40064"}
+^Csignal: interrupt
+```
+
+```
+CLIENT
+└─$ go run main.go 
+2026/12/10 16:31:56 Starting TCP Echo client...
+Server address: 127.0.0.1:8080
+Type a message and press Enter to send it. Type 'exit' to quit.
+hello
+Echoed: hello
+exit
+2026/12/10 16:32:09 Exiting client...
+```
+
+ANSWER:
+
+> Because both programs are running on the same machine, and both ends are using the loopback interface.
+
+- 127.0.0.1:8080 is the client’s destination: it connects to the server through localhost.
+- 127.0.0.1:40064 is the server-side view of the connection: 40064 is an automatically assigned source port chosen by the client.
+
+> If the client ran on another device, the `127.0.0.1` must be replaced with `192.168.1.x`. This address can be found using `hostname -I` or `ifconfig`.
