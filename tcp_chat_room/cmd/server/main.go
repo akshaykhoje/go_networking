@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"os"
 	"strings"
@@ -19,12 +20,13 @@ var (
 )
 
 func main() {
-	fmt.Println("Starting TCP Chat Room server...")
+	slog.SetDefault(slog.New(slog.NewTextHandler(os.Stdout, nil)))
+	slog.Info("starting TCP chat room server")
 	mu = &sync.RWMutex{}
 
 	err := godotenv.Load("../../.env")
 	if err != nil {
-		fmt.Println("Error loading .env file:", err)
+		slog.Error("failed to load environment file", "error", err)
 		os.Exit(1)
 	}
 
@@ -32,25 +34,27 @@ func main() {
 	server_ip := os.Getenv("SERVER_IP")
 
 	if server_port == "" || server_ip == "" {
-		fmt.Println("SERVER_PORT or SERVER_IP not set in .env file")
+		slog.Error("SERVER_PORT or SERVER_IP is not set")
 		os.Exit(1)
 	}
 
-	listener, err := net.Listen("tcp", server_ip+":"+server_port)
+	address := server_ip + ":" + server_port
+	listener, err := net.Listen("tcp", address)
 	if err != nil {
-		fmt.Println("Error starting server:", err)
+		slog.Error("failed to start TCP listener", "address", address, "error", err)
 		os.Exit(1)
 	}
 	defer listener.Close()
 
+	slog.Info("TCP chat room server listening", "address", address)
+
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
-			fmt.Println("Error accepting connection:", err)
+			slog.Error("failed to accept connection", "error", err)
 			continue
 		}
 
-		// Handle the incoming connection in a new goroutine
 		go handleConnection(conn)
 	}
 }
@@ -74,19 +78,23 @@ func getUsername(conn net.Conn, scanner *bufio.Scanner) (string, error) {
 	for scanner.Scan() {
 		username := strings.TrimSpace(scanner.Text())
 		if username == "" {
+			slog.Warn("client attempted to register with an empty username", "remote_addr", conn.RemoteAddr())
 			if _, err := conn.Write([]byte("Username cannot be empty.\nEnter username: \n")); err != nil {
 				return "", err
 			}
 			continue
 		}
 		if err := registerUser(conn, username); err != nil {
+			slog.Warn("username registration rejected", "username", username, "remote_addr", conn.RemoteAddr(), "reason", err)
 			if _, writeErr := conn.Write([]byte(err.Error() + "\nEnter username: \n")); writeErr != nil {
 				return "", writeErr
 			}
 			continue
 		}
+		slog.Info("client registered", "username", username, "remote_addr", conn.RemoteAddr(), "active_clients", getActiveClientCount())
 		if _, err := conn.Write([]byte("Welcome to the chat room!\n\n")); err != nil {
-			unregisterUser(username)
+			activeClients := unregisterUser(username)
+			slog.Info("client disconnected", "username", username, "remote_addr", conn.RemoteAddr(), "active_clients", activeClients)
 			return "", err
 		}
 		return username, nil
@@ -97,11 +105,18 @@ func getUsername(conn net.Conn, scanner *bufio.Scanner) (string, error) {
 	return "", io.EOF
 }
 
-func unregisterUser(username string) {
-	mu.Lock()
-	defer mu.Unlock()
+func getActiveClientCount() int {
+	mu.RLock()
+	defer mu.RUnlock()
+	return len(clients)
+}
 
+func unregisterUser(username string) int {
+	mu.Lock()
 	delete(clients, username)
+	count := len(clients)
+	mu.Unlock()
+	return count
 }
 
 func broadcastMessage(sender net.Conn, senderUsername string, message string) {
@@ -120,7 +135,7 @@ func broadcastMessage(sender net.Conn, senderUsername string, message string) {
 
 		payload := []byte(prefix + message + "\n")
 		if _, err := conn.Write(payload); err != nil {
-			fmt.Println("Error broadcasting message:", err)
+			slog.Error("failed to broadcast message", "sender", senderUsername, "recipient", conn.RemoteAddr(), "error", err)
 		}
 	}
 }
@@ -132,26 +147,22 @@ func handleConnection(conn net.Conn) {
 	username, err := getUsername(conn, scanner)
 	if err != nil {
 		if err != io.EOF {
-			fmt.Println("Error asking for username:", err)
+			slog.Error("failed to get username", "remote_addr", conn.RemoteAddr(), "error", err)
 		}
 		return
 	}
 
-	defer unregisterUser(username)
+	defer func() {
+		activeClients := unregisterUser(username)
+		slog.Info("client disconnected", "username", username, "remote_addr", conn.RemoteAddr(), "active_clients", activeClients)
+	}()
 
-	fmt.Println("Client connected:", username, conn.RemoteAddr().String())
-
-	// continue processing msgs using the existing scanner
 	for scanner.Scan() {
 		message := scanner.Text()
-		fmt.Println("Received message from", username, ":", message)
-
-		// Send the message to all connected clients, with a sender-specific prefix.
+		slog.Info("chat message received", "username", username, "remote_addr", conn.RemoteAddr(), "message", message)
 		broadcastMessage(conn, username, message)
 	}
 	if err := scanner.Err(); err != nil {
-		fmt.Println("Connection read error:", err)
+		slog.Error("connection read failed", "username", username, "remote_addr", conn.RemoteAddr(), "error", err)
 	}
-
-	fmt.Printf("%s has left the chat room\n", username)
 }
