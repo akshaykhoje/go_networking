@@ -2,13 +2,16 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"os"
+	"os/signal"
 	"strings"
 	"sync"
+	"syscall"
 
 	"github.com/joho/godotenv"
 )
@@ -48,9 +51,38 @@ func main() {
 
 	slog.Info("TCP chat room server listening", "address", address)
 
+	// Channel to listen for OS signals
+	signalContext, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	go func() {
+		<-signalContext.Done()
+		slog.Info("shutdown signal received")
+
+		broadcastShutdown()
+
+		mu.Lock()
+		connections := make([]net.Conn, 0, len(clients))
+		for _, conn := range clients {
+			connections = append(connections, conn)
+		}
+		clear(clients)
+		mu.Unlock()
+
+		for _, conn := range connections {
+			_ = conn.Close()
+		}
+
+		_ = listener.Close()
+		slog.Info("server gracefully stopped", "active_clients", 0)
+	}()
+
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
+			if signalContext.Err() != nil {
+				return
+			}
 			slog.Error("failed to accept connection", "error", err)
 			continue
 		}
@@ -140,6 +172,21 @@ func broadcastMessage(sender net.Conn, senderUsername string, message string) {
 	}
 }
 
+func broadcastShutdown() {
+	mu.RLock()
+	connections := make([]net.Conn, 0, len(clients))
+	for _, conn := range clients {
+		connections = append(connections, conn)
+	}
+	mu.RUnlock()
+
+	for _, conn := range connections {
+		if _, err := conn.Write([]byte("SERVER_SHUTDOWN\n")); err != nil {
+			slog.Error("failed to send shutdown message", "recipient", conn.RemoteAddr(), "error", err)
+		}
+	}
+}
+
 func handleConnection(conn net.Conn) {
 	defer conn.Close()
 
@@ -159,10 +206,21 @@ func handleConnection(conn net.Conn) {
 
 	for scanner.Scan() {
 		message := scanner.Text()
+		if strings.TrimSpace(message) == "" {
+			slog.Warn("empty chat message ignored", "username", username, "remote_addr", conn.RemoteAddr())
+			continue
+		}
+
 		slog.Info("chat message received", "username", username, "remote_addr", conn.RemoteAddr(), "message", message)
 		broadcastMessage(conn, username, message)
 	}
 	if err := scanner.Err(); err != nil {
 		slog.Error("connection read failed", "username", username, "remote_addr", conn.RemoteAddr(), "error", err)
+	}
+}
+
+func clear(clients map[string]net.Conn) {
+	for k := range clients {
+		delete(clients, k)
 	}
 }

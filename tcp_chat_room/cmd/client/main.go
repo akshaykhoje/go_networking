@@ -2,9 +2,13 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"net"
 	"os"
+	"strings"
+	"syscall"
+	"time"
 
 	"github.com/joho/godotenv"
 )
@@ -28,9 +32,19 @@ func main() {
 		os.Exit(1)
 	}
 
-	conn, err := net.Dial(protocol, localhost_ip+":"+server_port)
+	address := localhost_ip + ":" + server_port
+	// Set a timeout for the connection attempt
+	conn, err := net.DialTimeout(protocol, address, 5*time.Second)
 	if err != nil {
-		fmt.Println("Failed to connect to server:", err)
+		var netErr net.Error
+		switch {
+		case errors.Is(err, syscall.ECONNREFUSED):
+			fmt.Printf("Unable to connect: the server at %s is not running or refused the connection.\n", address)
+		case errors.As(err, &netErr) && netErr.Timeout():
+			fmt.Printf("Unable to connect: connection to %s timed out.\n", address)
+		default:
+			fmt.Printf("Unable to connect to %s: %v\n", address, err)
+		}
 		os.Exit(1)
 	}
 	defer conn.Close()
@@ -43,7 +57,12 @@ func main() {
 		for {
 			response, err := serverReader.ReadString('\n')
 			if err != nil {
-				return
+				fmt.Println("\nServer connection closed. The server may have shut down.")
+				os.Exit(0)
+			}
+			if response == "SERVER_SHUTDOWN\n" {
+				fmt.Println("\nServer has shut down. Please reconnect later.")
+				os.Exit(0)
 			}
 			fmt.Print(response)
 		}
@@ -56,6 +75,11 @@ func main() {
 
 	for stdinScanner.Scan() {
 		message := stdinScanner.Text()
+		if strings.TrimSpace(message) == "" {
+			fmt.Println("Message cannot be empty.")
+			continue
+		}
+
 		if message == "exit" || message == "quit" {
 			fmt.Println("Exiting client...")
 			break
