@@ -36,16 +36,20 @@ func main() {
 	defer conn.Close()
 
 	fmt.Println("Server address:", conn.RemoteAddr().String())
-	fmt.Println("Type a message and press Enter to send it. Type 'exit' to quit.")
 
-	// read response from the server
+	// Read server responses in a separate goroutine while stdin is being read.
 	serverReader := bufio.NewReader(conn)
-	response, err := serverReader.ReadString('\n')
-	if err != nil {
-		fmt.Println("Error reading from server:", err)
-		os.Exit(1)
-	}
-	fmt.Print(response)
+	go func() {
+		for {
+			response, err := serverReader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			fmt.Print(response)
+		}
+	}()
+
+	fmt.Println("Type a message and press Enter to send it. Type 'exit' to quit.")
 
 	// read user input from stdin terminal
 	stdinScanner := bufio.NewScanner(os.Stdin)

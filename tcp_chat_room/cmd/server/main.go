@@ -3,14 +3,24 @@ package main
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"net"
 	"os"
+	"strings"
+	"sync"
 
 	"github.com/joho/godotenv"
 )
 
+// globally shared map to store connected clients and their connections
+var (
+	clients = make(map[string]net.Conn)
+	mu      *sync.RWMutex
+)
+
 func main() {
 	fmt.Println("Starting TCP Chat Room server...")
+	mu = &sync.RWMutex{}
 
 	err := godotenv.Load("../../.env")
 	if err != nil {
@@ -45,28 +55,72 @@ func main() {
 	}
 }
 
-func getUsername(conn net.Conn) (string, error) {
-	if _, err := conn.Write([]byte("Enter username: " + "\n")); err != nil {
+func registerUser(conn net.Conn, username string) error {
+	mu.Lock()
+	defer mu.Unlock()
+
+	if _, exists := clients[username]; exists {
+		return fmt.Errorf("username %s is already taken", username)
+	}
+
+	clients[username] = conn
+	return nil
+}
+
+func getUsername(conn net.Conn, scanner *bufio.Scanner) (string, error) {
+	if _, err := conn.Write([]byte("Enter username: \n")); err != nil {
 		return "", err
 	}
-	unameScan := bufio.NewScanner(conn)
-	if unameScan.Scan() {
-		return unameScan.Text(), nil
+	for scanner.Scan() {
+		username := strings.TrimSpace(scanner.Text())
+		if username == "" {
+			if _, err := conn.Write([]byte("Username cannot be empty.\nEnter username: \n")); err != nil {
+				return "", err
+			}
+			continue
+		}
+		if err := registerUser(conn, username); err != nil {
+			if _, writeErr := conn.Write([]byte(err.Error() + "\nEnter username: \n")); writeErr != nil {
+				return "", writeErr
+			}
+			continue
+		}
+		if _, err := conn.Write([]byte("Username registered. Type your messages here\n\n")); err != nil {
+			unregisterUser(username)
+			return "", err
+		}
+		return username, nil
 	}
-	return "", unameScan.Err()
+	if err := scanner.Err(); err != nil {
+		return "", err
+	}
+	return "", io.EOF
+}
+
+func unregisterUser(username string) {
+	mu.Lock()
+	defer mu.Unlock()
+
+	delete(clients, username)
 }
 
 func handleConnection(conn net.Conn) {
 	defer conn.Close()
 
-	username, err := getUsername(conn)
+	scanner := bufio.NewScanner(conn)
+	username, err := getUsername(conn, scanner)
 	if err != nil {
-		fmt.Println("Error asking for username:", err)
+		if err != io.EOF {
+			fmt.Println("Error asking for username:", err)
+		}
 		return
 	}
+
+	defer unregisterUser(username)
+
 	fmt.Println("Client connected:", username, conn.RemoteAddr().String())
 
-	scanner := bufio.NewScanner(conn)
+	// continue processing msgs using the existing scanner
 	for scanner.Scan() {
 		message := scanner.Text()
 		fmt.Println("Received message:", message)
@@ -80,7 +134,3 @@ func handleConnection(conn net.Conn) {
 
 	fmt.Printf("%s has left the chat room\n", username)
 }
-
-/*
-Next step is to maintain a collection of connected clients by their username. When a new client connects, prompt them for a username and store it in a map along with their connection. When broadcasting messages, iterate through the map and send the msg to all the clients except the sender. Also, handle client disconnections by removing them from the map when they disconnect.
-*/
