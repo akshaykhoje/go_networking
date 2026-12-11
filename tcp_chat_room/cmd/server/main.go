@@ -85,7 +85,7 @@ func getUsername(conn net.Conn, scanner *bufio.Scanner) (string, error) {
 			}
 			continue
 		}
-		if _, err := conn.Write([]byte("Username registered. Type your messages here\n\n")); err != nil {
+		if _, err := conn.Write([]byte("Welcome to the chat room!\n\n")); err != nil {
 			unregisterUser(username)
 			return "", err
 		}
@@ -102,6 +102,27 @@ func unregisterUser(username string) {
 	defer mu.Unlock()
 
 	delete(clients, username)
+}
+
+func broadcastMessage(sender net.Conn, senderUsername string, message string) {
+	mu.RLock()
+	recipients := make([]net.Conn, 0, len(clients))
+	for _, conn := range clients {
+		recipients = append(recipients, conn)
+	}
+	mu.RUnlock()
+
+	for _, conn := range recipients {
+		prefix := senderUsername + ": "
+		if conn == sender {
+			prefix = "You: "
+		}
+
+		payload := []byte(prefix + message + "\n")
+		if _, err := conn.Write(payload); err != nil {
+			fmt.Println("Error broadcasting message:", err)
+		}
+	}
 }
 
 func handleConnection(conn net.Conn) {
@@ -123,10 +144,10 @@ func handleConnection(conn net.Conn) {
 	// continue processing msgs using the existing scanner
 	for scanner.Scan() {
 		message := scanner.Text()
-		fmt.Println("Received message:", message)
+		fmt.Println("Received message from", username, ":", message)
 
-		// broadcast the message to all connected clients except the sender
-		// broadcastMessage(conn, message)
+		// Send the message to all connected clients, with a sender-specific prefix.
+		broadcastMessage(conn, username, message)
 	}
 	if err := scanner.Err(); err != nil {
 		fmt.Println("Connection read error:", err)
