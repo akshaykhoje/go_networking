@@ -2,6 +2,18 @@
 
 Functional requirements define **what your app must do.**
 
+## FR-00: Four Primary Operations the server must be able to perform
+
+| Operation | Description | Direction |
+| --------- | ----------- | ----------- |
+| UPLOAD    | Upload a file to central storage              | Client -> Server |
+| DOWNLOAD  | Download an existing file                     | Server -> Client |
+| LIST      | Retrieve available files and metadata         | Server -> Client |
+| DELETE    | Delete a sorted file (optional, restricted)   | Client -> Server |
+
+For the first complete version, atleast the UPLOAD, DOWNLOAD and LIST functionalities must be implemented.
+
+
 ## FR-01: TCP Server Initialization
 
 The server must:

@@ -1,0 +1,2 @@
+- http://www.catb.org/esr/writings/taoup/html/ch05s02.html
+- http://www.catb.org/esr/writings/taoup/html/ch05s03.html

@@ -1,13 +1,17 @@
 # Project Overview
 
+## TL;DR
+
+We are building a centralized client-server file storage system, where files can be uploaded or downloaded, basically we can say this is going to act as our artifactory to store files. The underlying transport layer protocol that is going to be used is the TCP; the app being built in golang, with a client-server architecture. Clients can connect to this server to either upload files or download files on the server. Since our goal here is to learn networking and thoroughly understand the difference between the transport and the application layer, we are not going to use the HTTP or FTP or any existing libraries for file transfer. The clients can be unauthorized (anonymous).
+
 ## Project Name: GoFileTransfer
 
-Type: Client-server networking app
-Language: Golang
-Transport Layer Protocol: TCP
-Interface: CLI
-Architecture: Client-server
-Primary Goal: Build a reliable file transfer application using TPC sockets
+- Type: Client-server networking app
+- Language: Golang
+- Transport Layer Protocol: TCP
+- Interface: CLI
+- Architecture: Client-server
+- Primary Goal: Build a reliable file transfer application using TCP sockets
 
 ## What are we building?
 
