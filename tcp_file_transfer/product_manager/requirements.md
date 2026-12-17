@@ -339,3 +339,7 @@ All three should be able to transfer files concurrently.
 - The server remains operational when one client disconnects.
 
 **Learning objective:** Understand goroutines, concurrent n/w I/O and resource management.
+
+## FR-11: Client-side Download Integrity Verification
+
+The GFTP client must indepdently verify the integration of every downloaded file using SHA-256.

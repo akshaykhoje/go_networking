@@ -317,3 +317,422 @@ The receive knows exactly how many bytes to read.
 
 We could separate messages using newline characters. However, binary file cna contain arbitrary bytes, including newline chars. Length-prefixed framing is more appropriate for our protocol.
 
+## Define Message Types
+
+Every protocol message needs a unique identifier.
+
+Let's define the following messages bytes.
+
+| Hex code | Message type | Direction |
+| -------- | -------- | -------- |
+| 0x01  | UPLOAD_REQUEST | Client -> Server |
+| 0x02  | DOWNLOAD_REQUEST | Client -> Server |
+| 0x03  | LIST_REQUEST  | Client -> Server |
+| 0x04  | READY  | Either direction |
+| 0x05  | FILE_METADATA  | Server -> Client |
+| 0x06  | LIST_RESPONSE  | Server -> Client |
+| 0x07  | SUCCESS  | Server -> Client |
+| 0x08  | ERROR  | Either direction |
+| 0x09  | TRANSFER_END  | Server -> Client |
+
+### Why isn't FILE_DATA included here?
+
+Because file contents will use a separate transfer phase.
+
+We will not wrap every file chunk in a GFTP control-message header.
+
+Instead the protocol will swtich temporarily from framed control msgs to fixed-length raw byte stream.
+
+## 6. Control Messages vs File Data
+
+Out protocol will have two types of transmission.
+
+### Type A: Control Messages
+
+Examples:
+
+- UPLOAD_REQUEST
+- DOWNLOAD_REQUEST
+- READY
+- SUCCESS
+- ERROR
+
+These use the 12-byte header. The payload contains JSON.
+
+```JSON
+{
+    "filename": "report.pdf",
+    "size": 2621000,
+    "sha256": "..."
+}
+```
+
+### Type B: File Data
+
+File contents are transmitted as raw bytes.
+
+e.g.
+
+```
+[12-byte UPLOAD_REQUEST header]
+[JSON metadata]
+
+[12-byte READY header]
+[READY payload]
+
+[Raw file bytes]
+```
+> The server knows how many file bytes to read because the metadat contains the file size - from the `size` field of the metadata.
+
+After receiving those bytes, it returns to reading framed control messages.
+
+### Why this design?
+
+Suppose we're transferring a 1 GiB file.
+
+We could have added a protocol header to every 64 KiB chunk. However, that would only add overhead and complexity to implementation, without providing much 'learning' benefits.
+
+Using this raw stream allows us to focus on:
+
+- TCP stream behavior
+- Buffered reads and writes
+- Partial writes
+- File I/O
+- Transfer integrity
+
+> NOTE: A 64 KiB applicaiton buffer is not a network packet boundary. TCP may segment and combine writes independently.
+
+## 7. Detailed UPLOAD Protocol
+
+Let's define the upload operation precisely.
+
+### Step 1: Client sends UPLOAD_REQUEST
+
+Message type:
+```
+0x01
+```
+
+Payload:
+```JSON
+{
+    "filename": "report.pdf",
+    "size": 2126400,
+    "sha256": "64-char-lowercase-hex-sha256"
+}
+```
+
+The `sha256` value must contian a real 64-char hexadecimal digest.
+
+#### Server validation
+
+The server checks:
+1. Filename is valid
+2. File size is nonnegative
+3. File size is within the configured limit
+4. Checksum has the expected format
+5. Destination filename is available
+6. Storage is available
+
+For GFTP v1, let's go with:
+- Max file size: 1GiB
+- Max control-message payload: 1MiB
+- Max filename length: 255 UTF-8 bytes
+- No directory separators in filenames
+
+The server must reject invalid requests before reading file contents.
+
+### Step 2: Server sends READY
+
+Message type:
+```
+0x04
+```
+
+Payload:
+```JSON
+{
+    "status": "ready"
+}
+```
+
+The client must wait for this msg before sending file data.
+
+### Step 3: Client streams file contents
+
+The client sends exactly the declared no. of bytes.
+
+For e.g.
+```
+2126400
+```
+
+No additional file-data header is needed. The server must consume exactly this many bytes.
+
+### Step 4: Server verifies the file
+
+The server checks:
+
+```
+Actual bytes received === Declared file size
+Actual SHA-256 === Declared SHA-256
+```
+
+The file is stored temporarily until verification succeeds.
+
+### Step 5: Server sends SUCCESS
+
+Message type:
+```
+0x07
+```
+
+Payload:
+```JSON
+{
+    "status": "success",
+    "filename": "report.pdf",
+    "bytes_received": 2624100,
+    "checksum_verified": true
+}
+```
+
+The server should send this only after the completed file has been successfully published. The client then reports a successful upload!
+
+## 8. Detailed DOWNLOAD Protocol
+
+Downloads reverse the direction of the file data.
+
+### Step 1: Client sends DOWNLOAD_REQUEST
+
+Message type:
+```
+0x02
+```
+
+Payload:
+```JSON
+{
+    "filename": "report.pdf"
+}
+```
+
+### Step 2: Server sends FILE_METADATA
+
+Message type:
+```
+0x05
+```
+
+Payload:
+```JSON
+{
+    "filename": "report.pdf",
+    "size": 2624100,
+    "sha256": "..."
+}
+```
+
+If the file doesn't exist, the server sends ERROR instead.
+
+### Step 3: Client sends READY
+
+Message type:
+```
+0x04
+```
+
+Payload:
+```JSON
+{
+    "status": "ready"
+}
+```
+
+This indicates that the client has prepared it's destination file.
+
+### Step 4: Server streams file contents
+
+The server sends exactly the no. of bytes declared in FILE_METADATA.
+
+
+### Step 5: Server sends TRANSFER_END
+
+Message type:
+```
+0x09
+```
+
+Payload:
+```JSON
+{
+    "status": "complete"
+}
+```
+
+### Step 6: Client validates sha256 of the received file
+
+After receiving the complete file, the client independently calculates it's SHA-256 checksum.
+
+### Step 7: Client sends acknowledgement to server
+
+The client must acknowledge the server that the verification of SHA256 with SUCCESS or ERROR.
+
+### Step 8: Server closes connection
+
+The server then closes the connection.
+
+#### Successful verification should look like this:
+
+Client sends:
+
+```JSON
+{
+    "status": "success",
+    "checksum_verified": true,
+    "bytes_received": 2624100
+}
+```
+
+#### Failed verificaiton should look like this:
+
+> If the verificaiton fails, display a message to the client on the cli that there's a mismatch.
+
+Client sends:
+```JSON
+{
+    "code": "CHECKSUM_MISMATCH",
+    "message": "Downloaded file checksum doesn't match the expected checksum"
+}
+```
+
+We can reuse the existing SUCCESS (0x07) and ERROR (0x08) message types.
+
+The server should wait for the final acknowledgement before recording the download as client-confirmed successful.
+
+If the acknowledgement never arrives, the server records the result as unconfirmed after waiting for 10 minutes.
+
+## 9. LIST Protocol
+
+The LIST operation is simpler because it does not transfer raw file data.
+
+### Request
+
+Message type:
+```
+0x03
+```
+
+Payload:
+```JSON
+{}
+```
+
+### Response
+
+Message type:
+```
+0x06
+```
+
+Payload:
+```JSON
+{
+    "files": [
+        {
+            "filename": "report.pdf",
+            "size": 2621400
+        },
+        {
+            "filename": "image.png",
+            "size": 524800
+        }
+    ]
+}
+```
+
+The complete response must fit within the 1MiB control-payload limit.
+
+For GFTP v1, if the directory listing exceeds this limit, the server must return an error.
+
+We can add pagination later.
+
+## 10. Error Handling
+
+A protocol must define how failures are communicated.
+
+### TODO:
+Define error codes as you go. Account for both ***application-level*** and ***transport-level*** failures.
+
+## 11. Protocol State Machines
+
+This is essential for preventing invalid message sequences.
+
+### Upload states
+
+```
+CONNECTED 
+    |
+    v
+UPLOAD_REQUEST_RECEIVED
+    |
+    v
+VALIDATING
+    |
+    +-----Invalid ----> ERROR -----> CLOSED
+    |
+    v
+READY_SET
+    |
+    v
+RECEIVING_FILE
+    |
+    v
+VERIFYING_FILE
+    |
+    +-----Failed ----> ERROR -----> CLOSED
+    |
+    v
+FILE_COMMITTED
+```
+
+
+### Downlaod states
+
+```
+CONNECTED
+    |
+    v
+DOWNLOAD_REQUEST_RECEIVED
+    |
+    v
+FILE_LOOKUP
+    |
+    +---- Not Found ---> ERROR ---> CLOSED
+    |
+    v
+METADATA_SENT
+    |
+    v
+WAITING_FOR_READY
+    |
+    v
+SENDING_FILE
+    |
+    v
+TRANSFER_END_SENT
+    |
+    v
+WAITING_FOR_READY
+    |
+    +---- Failed ---> ERROR (display error msg) ---> CLOSED
+    |
+    v
+CLOSED
+```
+
+## 12. Where to start from? (TODO)
+
+Thinking in terms of what may help us build next things in verificaiton...
+
+
