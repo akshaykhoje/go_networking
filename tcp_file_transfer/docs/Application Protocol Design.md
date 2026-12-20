@@ -735,4 +735,35 @@ CLOSED
 
 Thinking in terms of what may help us build next things in verificaiton...
 
+Since everything depends on correctly interpreting messages, I believe our first implementation milestone should be:
 
+**Build the GFTP message framing layer.**
+
+Thus, we will be implementing the following first:
+- The 12-byte header structure.
+- Big-endian encoding
+- Message serialization
+- Message deserialization
+- Magic-byte validation
+- Protocol-version validation
+- Message-type validation
+- Payload-length validation
+
+Followed by unit tests for:
+
+| Test | Expected result |
+| ----------- | ----------- |
+| Encode valid message | Correct binary representation |
+| Decode valid message | Original message reconstructed |
+| Invalid magic bytes | Rejected |
+| Unsupported version | Rejected |
+| Unknown message type | Rejected |
+| Oversized payload | Rejected |
+| Incomplete header | Error |
+| Truncated payload | Error |
+| Fragmented reads | Successfully reconstructed |
+
+**NOTE:** The GFTP protocol uses two framing mechanism:
+
+1. **Control messages:** Fixed header + length-prefixed JSON payload.
+2. **File transfers:** Raw bytes with the exactl length declared in metadata.
