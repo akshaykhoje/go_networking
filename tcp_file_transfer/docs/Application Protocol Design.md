@@ -138,10 +138,11 @@ sequenceDiagram
     Client->>Server: READY
     
     Server-->>Client: Stream file contents
-    Server-->>Client: Final transfer status (SUCCESS)
+    Server-->>Client: TRANSFER_END
     
     Note over Client: 1. Verify SHA-256<br/>2. Publish downloaded file
-    Client->>Server: Connection closes
+    Client->>Server: SUCCESS or ERROR acknowledgement
+    Server->>Client: Connection closes
 ```
 
 #### Responsibilities
@@ -254,10 +255,10 @@ For GFTP v1, let's try a fixed-size 12-byte header.
 | Field | Size | Description |
 | --------- | ----------- | ----------- |
 | Magic    | 4 bytes | Identifies GFTP |
-| Version    | 4 bytes | Identifies GFTP |
-| Message Type  | 4 bytes | Identifies GFTP |
-| Flags    | 4 bytes | Identifies GFTP |
-| Payload Length    | 4 bytes | Identifies GFTP |
+| Version    | 4 bytes | Protocol version |
+| Message Type  | 4 bytes | Identifies the control message |
+| Flags    | 4 bytes | Reserved; zero in GFTP v1 |
+| Payload Length    | 4 bytes | Length of the control payload |
 
 Total: `12 bytes`
 
@@ -331,7 +332,7 @@ Let's define the following messages bytes.
 | 0x04  | READY  | Either direction |
 | 0x05  | FILE_METADATA  | Server -> Client |
 | 0x06  | LIST_RESPONSE  | Server -> Client |
-| 0x07  | SUCCESS  | Server -> Client |
+| 0x07  | SUCCESS  | Either direction (server for upload, client for download) |
 | 0x08  | ERROR  | Either direction |
 | 0x09  | TRANSFER_END  | Server -> Client |
 
@@ -723,7 +724,7 @@ SENDING_FILE
 TRANSFER_END_SENT
     |
     v
-WAITING_FOR_READY
+WAITING_FOR_ACKNOWLEDGEMENT
     |
     +---- Failed ---> ERROR (display error msg) ---> CLOSED
     |
