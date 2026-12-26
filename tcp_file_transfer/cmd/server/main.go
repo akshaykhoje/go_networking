@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -8,20 +9,40 @@ import (
 	"log"
 	"net"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 )
 
+// keep main function small to increase code coverage
 func main() {
-	port := flag.Int("port", 9000, "TCP listening port (1-65535)")
-	flag.Parse()
-
-	logger := log.New(os.Stdout, "[SEVER] ", log.LstdFlags)
-	if err := run(*port, logger); err != nil {
-		logger.Fatalf("server stopped: %v", err)
-	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := runCLI(ctx, os.Args[1:], os.Stdout)
+	stop()
+	os.Exit(code)
 }
 
-func run(port int, logger *log.Logger) error {
+// runCLI parses the arguments and returns the process exit code.
+func runCLI(ctx context.Context, args []string, out io.Writer) int {
+	fs := flag.NewFlagSet("server", flag.ContinueOnError)
+	fs.SetOutput(out)
+	port := fs.Int("port", 9000, "TCP listening port (1-65535)")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+
+	logger := log.New(out, "[SERVER] ", log.LstdFlags)
+	if err := run(ctx, *port, logger); err != nil {
+		logger.Printf("server stopped: %v", err)
+		return 1
+	}
+	return 0
+}
+
+func run(ctx context.Context, port int, logger *log.Logger) error {
 	if port < 1 || port > 65535 {
 		return fmt.Errorf("invalid port %d: must be between 1 and 65535", port)
 	}
@@ -33,6 +54,10 @@ func run(port int, logger *log.Logger) error {
 		return fmt.Errorf("listen on %s: %w", address, err)
 	}
 	defer listener.Close()
+
+	// closing the listener unblocks Accept, so serve can return
+	stop := context.AfterFunc(ctx, func() { listener.Close() })
+	defer stop()
 
 	logger.Printf("Listening on %s", listener.Addr())
 	return serve(listener, logger)

@@ -1,0 +1,15 @@
+# coverage output
+*.out
+coverage.txt
+
+# test binaries (by go test -c)
+*.test
+
+# Environment and secret files
+.env.local
+*.local
+
+# IDE
+.vscode/
+.idea/
+

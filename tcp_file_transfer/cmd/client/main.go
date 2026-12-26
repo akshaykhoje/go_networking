@@ -1,8 +1,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"net"
 	"os"
@@ -10,14 +12,28 @@ import (
 )
 
 func main() {
-	server := flag.String("server", "127.0.0.1:9000", "server address in host:port form")
-	timeout := flag.Duration("timeout", 5*time.Second, "maximum time to establish a connection")
-	flag.Parse()
+	os.Exit(runCLI(os.Args[1:], os.Stdout))
+}
 
-	logger := log.New(os.Stdout, "[CLIENT] ", log.LstdFlags)
-	if err := connect(*server, *timeout, logger); err != nil {
-		logger.Fatalf("connection failed: %v", err)
+// runCLI parses the arguments and returns the process exit code.
+func runCLI(args []string, out io.Writer) int {
+	fs := flag.NewFlagSet("client", flag.ContinueOnError)
+	fs.SetOutput(out)
+	server := fs.String("server", "127.0.0.1:9000", "server address in host:port form")
+	timeout := fs.Duration("timeout", 5*time.Second, "maximum time to establish a connection")
+	if err := fs.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return 0
+		}
+		return 2
 	}
+
+	logger := log.New(out, "[CLIENT] ", log.LstdFlags)
+	if err := connect(*server, *timeout, logger); err != nil {
+		logger.Printf("connection failed: %v", err)
+		return 1
+	}
+	return 0
 }
 
 // opens a connection and closes it immediately temporarily. Will add protocol logic later
